@@ -273,6 +273,19 @@ func formatCandidateCoinsZH(ctx *Context) string {
 	for i, coin := range ctx.CandidateCoins {
 		sb.WriteString(fmt.Sprintf("### %d. %s\n\n", i+1, coin.Symbol))
 
+		// 风险评分（如果有）
+		if ctx.RiskScoreMap != nil {
+			if score, ok := ctx.RiskScoreMap[coin.Symbol]; ok {
+				sb.WriteString(fmt.Sprintf("**风险评分**: %d/100 | 信号: %s | 置信度: %d%%\n",
+					score.OverallScore, translateSignalZH(score.Signal), score.Confidence))
+				sb.WriteString(fmt.Sprintf("  技术面: %d | 成交量: %d | 持仓量: %d | 情绪: %d\n\n",
+					score.Factors.Technical.Score,
+					score.Factors.Volume.Score,
+					score.Factors.OI.Score,
+					score.Factors.Sentiment.Score))
+			}
+		}
+
 		// 当前价格
 		if ctx.MarketDataMap != nil {
 			if mdata, ok := ctx.MarketDataMap[coin.Symbol]; ok {
@@ -539,6 +552,19 @@ func formatCandidateCoinsEN(ctx *Context) string {
 	for i, coin := range ctx.CandidateCoins {
 		sb.WriteString(fmt.Sprintf("### %d. %s\n\n", i+1, coin.Symbol))
 
+		// Risk Score (if available)
+		if ctx.RiskScoreMap != nil {
+			if score, ok := ctx.RiskScoreMap[coin.Symbol]; ok {
+				sb.WriteString(fmt.Sprintf("**Risk Score**: %d/100 | Signal: %s | Confidence: %d%%\n",
+					score.OverallScore, score.Signal, score.Confidence))
+				sb.WriteString(fmt.Sprintf("  Technical: %d | Volume: %d | OI: %d | Sentiment: %d\n\n",
+					score.Factors.Technical.Score,
+					score.Factors.Volume.Score,
+					score.Factors.OI.Score,
+					score.Factors.Sentiment.Score))
+			}
+		}
+
 		if ctx.MarketDataMap != nil {
 			if mdata, ok := ctx.MarketDataMap[coin.Symbol]; ok {
 				sb.WriteString(fmt.Sprintf("Current Price: %.4f\n\n", mdata.CurrentPrice))
@@ -631,5 +657,23 @@ func getOIInterpretationEN(oiChange, priceChange string) string {
 		return OIInterpretation.OIDown_PriceUp.EN
 	} else {
 		return OIInterpretation.OIDown_PriceDown.EN
+	}
+}
+
+// translateSignalZH translates risk score signal to Chinese
+func translateSignalZH(signal string) string {
+	switch signal {
+	case "strong_long":
+		return "强烈做多"
+	case "long":
+		return "做多"
+	case "neutral":
+		return "中性"
+	case "short":
+		return "做空"
+	case "strong_short":
+		return "强烈做空"
+	default:
+		return signal
 	}
 }

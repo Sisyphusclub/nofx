@@ -49,8 +49,21 @@ type StrategyConfig struct {
 	// editable sections of System Prompt
 	PromptSections PromptSectionsConfig `json:"prompt_sections,omitempty"`
 
+	// Multi-factor regression risk score configuration
+	RiskScore *RiskScoreConfig `json:"risk_score,omitempty"`
+
 	// Grid trading configuration (only used when StrategyType == "grid_trading")
 	GridConfig *GridStrategyConfig `json:"grid_config,omitempty"`
+}
+
+// RiskScoreConfig configuration for multi-factor regression risk scoring
+type RiskScoreConfig struct {
+	Enabled           bool    `json:"enabled"`
+	TechnicalWeight   float64 `json:"technical_weight"`   // Default: 0.35
+	VolumeWeight      float64 `json:"volume_weight"`      // Default: 0.20
+	OIWeight          float64 `json:"oi_weight"`          // Default: 0.25
+	SentimentWeight   float64 `json:"sentiment_weight"`   // Default: 0.20
+	MinScoreToTrade   int     `json:"min_score_to_trade"` // Default: 40
 }
 
 // GridStrategyConfig grid trading specific configuration

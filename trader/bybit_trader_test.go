@@ -177,6 +177,11 @@ func TestBybitTrader_SymbolFormat(t *testing.T) {
 // TestBybitTrader_FormatQuantity Test quantity formatting
 func TestBybitTrader_FormatQuantity(t *testing.T) {
 	trader := NewBybitTrader("test", "test")
+	trader.qtyStepCacheMutex.Lock()
+	trader.qtyStepCache["BTCUSDT"] = 0.001
+	trader.qtyStepCache["ETHUSDT"] = 0.001
+	trader.qtyStepCache["SOLUSDT"] = 0.001
+	trader.qtyStepCacheMutex.Unlock()
 
 	tests := []struct {
 		name     string

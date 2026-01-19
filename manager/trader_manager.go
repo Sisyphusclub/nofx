@@ -3,8 +3,6 @@ package manager
 import (
 	"context"
 	"fmt"
-	"nofx/debate"
-	"nofx/kernel"
 	"nofx/logger"
 	"nofx/store"
 	"nofx/trader"
@@ -12,27 +10,6 @@ import (
 	"sync"
 	"time"
 )
-
-// TraderExecutorAdapter wraps AutoTrader to implement debate.TraderExecutor
-type TraderExecutorAdapter struct {
-	autoTrader *trader.AutoTrader
-}
-
-// ExecuteDecision executes a trading decision
-func (a *TraderExecutorAdapter) ExecuteDecision(d *kernel.Decision) error {
-	return a.autoTrader.ExecuteDecision(d)
-}
-
-// GetBalance returns account balance
-func (a *TraderExecutorAdapter) GetBalance() (map[string]interface{}, error) {
-	info, err := a.autoTrader.GetAccountInfo()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get account info: %w", err)
-	}
-	// Log the balance for debugging
-	logger.Infof("[Debate] GetBalance for trader, result: %+v", info)
-	return info, nil
-}
 
 // CompetitionCache competition data cache
 type CompetitionCache struct {
@@ -416,6 +393,11 @@ func (tm *TraderManager) RemoveTrader(traderID string) {
 	defer tm.mu.Unlock()
 
 	if t, exists := tm.traders[traderID]; exists {
+		if t == nil {
+			delete(tm.traders, traderID)
+			logger.Infof("✓ Trader %s removed from memory", traderID)
+			return
+		}
 		// Stop the trader if it's running (this ensures the goroutine exits)
 		status := t.GetStatus()
 		if isRunning, ok := status["is_running"].(bool); ok && isRunning {
@@ -690,19 +672,6 @@ func (tm *TraderManager) addTraderFromStore(traderCfg *store.Trader, aiModelCfg 
 		traderConfig.BitgetAPIKey = string(exchangeCfg.APIKey)
 		traderConfig.BitgetSecretKey = string(exchangeCfg.SecretKey)
 		traderConfig.BitgetPassphrase = string(exchangeCfg.Passphrase)
-	case "hyperliquid":
-		traderConfig.HyperliquidPrivateKey = string(exchangeCfg.APIKey)
-		traderConfig.HyperliquidWalletAddr = exchangeCfg.HyperliquidWalletAddr
-	case "aster":
-		traderConfig.AsterUser = exchangeCfg.AsterUser
-		traderConfig.AsterSigner = exchangeCfg.AsterSigner
-		traderConfig.AsterPrivateKey = string(exchangeCfg.AsterPrivateKey)
-	case "lighter":
-		traderConfig.LighterPrivateKey = string(exchangeCfg.LighterPrivateKey)
-		traderConfig.LighterWalletAddr = exchangeCfg.LighterWalletAddr
-		traderConfig.LighterAPIKeyPrivateKey = string(exchangeCfg.LighterAPIKeyPrivateKey)
-		traderConfig.LighterAPIKeyIndex = exchangeCfg.LighterAPIKeyIndex
-		traderConfig.LighterTestnet = exchangeCfg.Testnet
 	}
 
 	// Set API keys based on AI model (convert EncryptedString to string)
@@ -752,14 +721,4 @@ func (tm *TraderManager) addTraderFromStore(traderCfg *store.Trader, aiModelCfg 
 	}
 
 	return nil
-}
-
-// GetTraderExecutor returns a TraderExecutor for the given trader ID
-// This is used by the debate module to execute consensus trades
-func (tm *TraderManager) GetTraderExecutor(traderID string) (debate.TraderExecutor, error) {
-	at, err := tm.GetTrader(traderID)
-	if err != nil {
-		return nil, err
-	}
-	return &TraderExecutorAdapter{autoTrader: at}, nil
 }

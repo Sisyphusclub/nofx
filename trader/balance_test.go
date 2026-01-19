@@ -1,3 +1,6 @@
+//go:build hyperliquid
+// +build hyperliquid
+
 package trader
 
 import (
@@ -8,7 +11,7 @@ import (
 
 // TestHyperliquidBalanceCalculation tests the balance calculation for Hyperliquid
 // including perp, spot, and xyz dex (stocks, forex, metals) accounts
-// Run with: TEST_PRIVATE_KEY=xxx TEST_WALLET_ADDR=xxx go test -v -run TestHyperliquidBalanceCalculation ./trader/
+// Run with: TEST_PRIVATE_KEY=xxx TEST_WALLET_ADDR=xxx go test -v -tags hyperliquid -run TestHyperliquidBalanceCalculation ./trader/
 func TestHyperliquidBalanceCalculation(t *testing.T) {
 	// Get credentials from environment
 	privateKeyHex := os.Getenv("TEST_PRIVATE_KEY")

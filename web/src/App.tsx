@@ -8,11 +8,9 @@ import { AITradersPage } from './components/AITradersPage'
 import { LoginPage } from './components/LoginPage'
 import { RegisterPage } from './components/RegisterPage'
 import { ResetPasswordPage } from './components/ResetPasswordPage'
-import { CompetitionPage } from './components/CompetitionPage'
 import { LandingPage } from './pages/LandingPage'
 import { FAQPage } from './pages/FAQPage'
 import { StrategyStudioPage } from './pages/StrategyStudioPage'
-import { DebateArenaPage } from './pages/DebateArenaPage'
 import { StrategyMarketPage } from './pages/StrategyMarketPage'
 import { DataPage } from './pages/DataPage'
 import { LoginRequiredOverlay } from './components/LoginRequiredOverlay'
@@ -36,14 +34,12 @@ import type {
 } from './types'
 
 type Page =
-  | 'competition'
   | 'traders'
   | 'trader'
   | 'backtest'
   | 'strategy'
   | 'strategy-market'
   | 'data'
-  | 'debate'
   | 'faq'
   | 'login'
   | 'register'
@@ -71,10 +67,9 @@ function App() {
     if (path === '/strategy' || hash === 'strategy') return 'strategy'
     if (path === '/strategy-market' || hash === 'strategy-market') return 'strategy-market'
     if (path === '/data' || hash === 'data') return 'data'
-    if (path === '/debate' || hash === 'debate') return 'debate'
     if (path === '/dashboard' || hash === 'trader' || hash === 'details')
       return 'trader'
-    return 'competition' // 默认为竞赛页面
+    return 'trader' // 默认为 trader 页面
   }
 
   // Login required overlay state
@@ -89,14 +84,12 @@ function App() {
   // Unified page navigation handler
   const navigateToPage = (page: Page) => {
     const pathMap: Record<Page, string> = {
-      'competition': '/competition',
       'strategy-market': '/strategy-market',
       'data': '/data',
       'traders': '/traders',
       'trader': '/dashboard',
       'backtest': '/backtest',
       'strategy': '/strategy',
-      'debate': '/debate',
       'faq': '/faq',
       'login': '/login',
       'register': '/register',
@@ -158,8 +151,6 @@ function App() {
         setCurrentPage('strategy-market')
       } else if (path === '/data' || hash === 'data') {
         setCurrentPage('data')
-      } else if (path === '/debate' || hash === 'debate') {
-        setCurrentPage('debate')
       } else if (
         path === '/dashboard' ||
         hash === 'trader' ||
@@ -170,12 +161,6 @@ function App() {
         if (traderParam) {
           setSelectedTraderSlug(traderParam)
         }
-      } else if (
-        path === '/competition' ||
-        hash === 'competition' ||
-        hash === ''
-      ) {
-        setCurrentPage('competition')
       }
       setRoute(path)
     }
@@ -313,9 +298,7 @@ function App() {
 
   // Set current page based on route for consistent navigation state
   useEffect(() => {
-    if (route === '/competition') {
-      setCurrentPage('competition')
-    } else if (route === '/traders') {
+    if (route === '/traders') {
       setCurrentPage('traders')
     } else if (route === '/dashboard') {
       setCurrentPage('trader')
@@ -381,13 +364,11 @@ function App() {
     const dataPageNavigate = (page: Page) => {
       const pathMap: Record<string, string> = {
         'data': '/data',
-        'competition': '/competition',
         'strategy-market': '/strategy-market',
         'traders': '/traders',
         'trader': '/dashboard',
         'backtest': '/backtest',
         'strategy': '/strategy',
-        'debate': '/debate',
         'faq': '/faq',
       }
       const path = pathMap[page]
@@ -457,9 +438,7 @@ function App() {
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.15, ease: 'easeOut' }}
           >
-            {currentPage === 'competition' ? (
-              <CompetitionPage />
-            ) : currentPage === 'data' ? (
+            {currentPage === 'data' ? (
               <DataPage />
             ) : currentPage === 'strategy-market' ? (
               <StrategyMarketPage />
@@ -476,8 +455,6 @@ function App() {
               <BacktestPage />
             ) : currentPage === 'strategy' ? (
               <StrategyStudioPage />
-            ) : currentPage === 'debate' ? (
-              <DebateArenaPage />
             ) : (
               <TraderDashboardPage
                 selectedTrader={selectedTrader}
@@ -515,9 +492,8 @@ function App() {
         </AnimatePresence>
       </main>
 
-      {/* Footer - Hidden on debate page */}
-      {currentPage !== 'debate' && (
-        <footer
+      {/* Footer */}
+      <footer
           className="mt-16"
           style={{ borderTop: '1px solid #2B3139', background: '#181A20' }}
         >
@@ -627,7 +603,6 @@ function App() {
             </div>
           </div>
         </footer>
-      )}
 
       {/* Login Required Overlay */}
       <LoginRequiredOverlay

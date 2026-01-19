@@ -125,6 +125,7 @@ type Context struct {
 	BTCETHLeverage     int                          `json:"-"`
 	AltcoinLeverage int                                `json:"-"`
 	Timeframes      []string                           `json:"-"`
+	RiskScoreMap    map[string]*RiskScore              `json:"-"` // Multi-factor regression risk scores
 }
 
 // Decision AI trading decision

@@ -13,10 +13,8 @@ import (
 	"nofx/logger"
 	"nofx/manager"
 	"nofx/market"
-	"nofx/provider/alpaca"
 	"nofx/provider/coinank/coinank_api"
 	"nofx/provider/coinank/coinank_enum"
-	"nofx/provider/hyperliquid"
 	"nofx/provider/twelvedata"
 	"nofx/store"
 	"nofx/trader"
@@ -35,7 +33,6 @@ type Server struct {
 	store           *store.Store
 	cryptoHandler   *CryptoHandler
 	backtestManager *backtest.Manager
-	debateHandler   *DebateHandler
 	httpServer      *http.Server
 	port            int
 }
@@ -53,21 +50,12 @@ func NewServer(traderManager *manager.TraderManager, st *store.Store, cryptoServ
 	// Create crypto handler
 	cryptoHandler := NewCryptoHandler(cryptoService)
 
-	// Create debate store and handler
-	debateStore := store.NewDebateStore(st.GormDB())
-	if err := debateStore.InitSchema(); err != nil {
-		logger.Errorf("Failed to initialize debate schema: %v", err)
-	}
-	debateHandler := NewDebateHandler(debateStore, st.Strategy(), st.AIModel())
-	debateHandler.SetTraderManager(traderManager)
-
 	s := &Server{
 		router:          router,
 		traderManager:   traderManager,
 		store:           st,
 		cryptoHandler:   cryptoHandler,
 		backtestManager: backtestManager,
-		debateHandler:   debateHandler,
 		port:            port,
 	}
 
@@ -181,19 +169,6 @@ func (s *Server) setupRoutes() {
 			protected.DELETE("/strategies/:id", s.handleDeleteStrategy)
 			protected.POST("/strategies/:id/activate", s.handleActivateStrategy)
 			protected.POST("/strategies/:id/duplicate", s.handleDuplicateStrategy)
-
-			// Debate Arena
-			protected.GET("/debates", s.debateHandler.HandleListDebates)
-			protected.GET("/debates/personalities", s.debateHandler.HandleGetPersonalities)
-			protected.GET("/debates/:id", s.debateHandler.HandleGetDebate)
-			protected.POST("/debates", s.debateHandler.HandleCreateDebate)
-			protected.POST("/debates/:id/start", s.debateHandler.HandleStartDebate)
-			protected.POST("/debates/:id/cancel", s.debateHandler.HandleCancelDebate)
-			protected.POST("/debates/:id/execute", s.debateHandler.HandleExecuteDebate)
-			protected.DELETE("/debates/:id", s.debateHandler.HandleDeleteDebate)
-			protected.GET("/debates/:id/messages", s.debateHandler.HandleGetMessages)
-			protected.GET("/debates/:id/votes", s.debateHandler.HandleGetVotes)
-			protected.GET("/debates/:id/stream", s.debateHandler.HandleDebateStream)
 
 			// Data for specified trader (using query parameter ?trader_id=xxx)
 			protected.GET("/status", s.handleStatus)
@@ -443,17 +418,13 @@ type ExchangeConfig struct {
 
 // SafeExchangeConfig Safe exchange configuration structure (does not contain sensitive information)
 type SafeExchangeConfig struct {
-	ID                    string `json:"id"`            // UUID
-	ExchangeType          string `json:"exchange_type"` // "binance", "bybit", "okx", "hyperliquid", "aster", "lighter"
-	AccountName           string `json:"account_name"`  // User-defined account name
-	Name                  string `json:"name"`          // Display name
-	Type                  string `json:"type"`          // "cex" or "dex"
-	Enabled               bool   `json:"enabled"`
-	Testnet               bool   `json:"testnet,omitempty"`
-	HyperliquidWalletAddr string `json:"hyperliquidWalletAddr"` // Hyperliquid wallet address (not sensitive)
-	AsterUser             string `json:"asterUser"`             // Aster username (not sensitive)
-	AsterSigner           string `json:"asterSigner"`           // Aster signer (not sensitive)
-	LighterWalletAddr     string `json:"lighterWalletAddr"`     // LIGHTER wallet address (not sensitive)
+	ID           string `json:"id"`            // UUID
+	ExchangeType string `json:"exchange_type"` // "binance", "bybit", "okx", "bitget"
+	AccountName  string `json:"account_name"`  // User-defined account name
+	Name         string `json:"name"`          // Display name
+	Type         string `json:"type"`          // "cex"
+	Enabled      bool   `json:"enabled"`
+	Testnet      bool   `json:"testnet,omitempty"`
 }
 
 type UpdateModelConfigRequest struct {
@@ -467,19 +438,11 @@ type UpdateModelConfigRequest struct {
 
 type UpdateExchangeConfigRequest struct {
 	Exchanges map[string]struct {
-		Enabled                 bool   `json:"enabled"`
-		APIKey                  string `json:"api_key"`
-		SecretKey               string `json:"secret_key"`
-		Passphrase              string `json:"passphrase"` // OKX specific
-		Testnet                 bool   `json:"testnet"`
-		HyperliquidWalletAddr   string `json:"hyperliquid_wallet_addr"`
-		AsterUser               string `json:"aster_user"`
-		AsterSigner             string `json:"aster_signer"`
-		AsterPrivateKey         string `json:"aster_private_key"`
-		LighterWalletAddr       string `json:"lighter_wallet_addr"`
-		LighterPrivateKey       string `json:"lighter_private_key"`
-		LighterAPIKeyPrivateKey string `json:"lighter_api_key_private_key"`
-		LighterAPIKeyIndex      int    `json:"lighter_api_key_index"`
+		Enabled    bool   `json:"enabled"`
+		APIKey     string `json:"api_key"`
+		SecretKey  string `json:"secret_key"`
+		Passphrase string `json:"passphrase"` // OKX specific
+		Testnet    bool   `json:"testnet"`
 	} `json:"exchanges"`
 }
 
@@ -584,18 +547,6 @@ func (s *Server) handleCreateTrader(c *gin.Context) {
 		switch exchangeCfg.ExchangeType {
 		case "binance":
 			tempTrader = trader.NewFuturesTrader(string(exchangeCfg.APIKey), string(exchangeCfg.SecretKey), userID)
-		case "hyperliquid":
-			tempTrader, createErr = trader.NewHyperliquidTrader(
-				string(exchangeCfg.APIKey), // private key
-				exchangeCfg.HyperliquidWalletAddr,
-				exchangeCfg.Testnet,
-			)
-		case "aster":
-			tempTrader, createErr = trader.NewAsterTrader(
-				exchangeCfg.AsterUser,
-				exchangeCfg.AsterSigner,
-				string(exchangeCfg.AsterPrivateKey),
-			)
 		case "bybit":
 			tempTrader = trader.NewBybitTrader(
 				string(exchangeCfg.APIKey),
@@ -613,18 +564,6 @@ func (s *Server) handleCreateTrader(c *gin.Context) {
 				string(exchangeCfg.SecretKey),
 				string(exchangeCfg.Passphrase),
 			)
-		case "lighter":
-			if exchangeCfg.LighterWalletAddr != "" && string(exchangeCfg.LighterAPIKeyPrivateKey) != "" {
-				// Lighter only supports mainnet
-				tempTrader, createErr = trader.NewLighterTraderV2(
-					exchangeCfg.LighterWalletAddr,
-					string(exchangeCfg.LighterAPIKeyPrivateKey),
-					exchangeCfg.LighterAPIKeyIndex,
-					false, // Always use mainnet for Lighter
-				)
-			} else {
-				createErr = fmt.Errorf("Lighter requires wallet address and API Key private key")
-			}
 		default:
 			logger.Infof("⚠️ Unsupported exchange type: %s, using user input for initial balance", exchangeCfg.ExchangeType)
 		}
@@ -1142,18 +1081,6 @@ func (s *Server) handleSyncBalance(c *gin.Context) {
 	switch exchangeCfg.ExchangeType {
 	case "binance":
 		tempTrader = trader.NewFuturesTrader(string(exchangeCfg.APIKey), string(exchangeCfg.SecretKey), userID)
-	case "hyperliquid":
-		tempTrader, createErr = trader.NewHyperliquidTrader(
-			string(exchangeCfg.APIKey),
-			exchangeCfg.HyperliquidWalletAddr,
-			exchangeCfg.Testnet,
-		)
-	case "aster":
-		tempTrader, createErr = trader.NewAsterTrader(
-			exchangeCfg.AsterUser,
-			exchangeCfg.AsterSigner,
-			string(exchangeCfg.AsterPrivateKey),
-		)
 	case "bybit":
 		tempTrader = trader.NewBybitTrader(
 			string(exchangeCfg.APIKey),
@@ -1171,18 +1098,6 @@ func (s *Server) handleSyncBalance(c *gin.Context) {
 			string(exchangeCfg.SecretKey),
 			string(exchangeCfg.Passphrase),
 		)
-	case "lighter":
-		if exchangeCfg.LighterWalletAddr != "" && string(exchangeCfg.LighterAPIKeyPrivateKey) != "" {
-			// Lighter only supports mainnet
-			tempTrader, createErr = trader.NewLighterTraderV2(
-				exchangeCfg.LighterWalletAddr,
-				string(exchangeCfg.LighterAPIKeyPrivateKey),
-				exchangeCfg.LighterAPIKeyIndex,
-				false, // Always use mainnet for Lighter
-			)
-		} else {
-			createErr = fmt.Errorf("Lighter requires wallet address and API Key private key")
-		}
 	default:
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Unsupported exchange type"})
 		return
@@ -1294,18 +1209,6 @@ func (s *Server) handleClosePosition(c *gin.Context) {
 	switch exchangeCfg.ExchangeType {
 	case "binance":
 		tempTrader = trader.NewFuturesTrader(string(exchangeCfg.APIKey), string(exchangeCfg.SecretKey), userID)
-	case "hyperliquid":
-		tempTrader, createErr = trader.NewHyperliquidTrader(
-			string(exchangeCfg.APIKey),
-			exchangeCfg.HyperliquidWalletAddr,
-			exchangeCfg.Testnet,
-		)
-	case "aster":
-		tempTrader, createErr = trader.NewAsterTrader(
-			exchangeCfg.AsterUser,
-			exchangeCfg.AsterSigner,
-			string(exchangeCfg.AsterPrivateKey),
-		)
 	case "bybit":
 		tempTrader = trader.NewBybitTrader(
 			string(exchangeCfg.APIKey),
@@ -1323,18 +1226,6 @@ func (s *Server) handleClosePosition(c *gin.Context) {
 			string(exchangeCfg.SecretKey),
 			string(exchangeCfg.Passphrase),
 		)
-	case "lighter":
-		if exchangeCfg.LighterWalletAddr != "" && string(exchangeCfg.LighterAPIKeyPrivateKey) != "" {
-			// Lighter only supports mainnet
-			tempTrader, createErr = trader.NewLighterTraderV2(
-				exchangeCfg.LighterWalletAddr,
-				string(exchangeCfg.LighterAPIKeyPrivateKey),
-				exchangeCfg.LighterAPIKeyIndex,
-				false, // Always use mainnet for Lighter
-			)
-		} else {
-			createErr = fmt.Errorf("Lighter requires wallet address and API Key private key")
-		}
 	default:
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Unsupported exchange type"})
 		return
@@ -1401,11 +1292,11 @@ func (s *Server) handleClosePosition(c *gin.Context) {
 	})
 }
 
-// recordClosePositionOrder Record close position order to database (Lighter version - direct FILLED status)
+// recordClosePositionOrder Record close position order to database
 func (s *Server) recordClosePositionOrder(traderID, exchangeID, exchangeType, symbol, side string, quantity, exitPrice float64, result map[string]interface{}) {
 	// Skip for exchanges with OrderSync - let the background sync handle it to avoid duplicates
 	switch exchangeType {
-	case "binance", "lighter", "hyperliquid", "bybit", "okx", "bitget", "aster":
+	case "binance", "bybit", "okx", "bitget":
 		logger.Infof("  📝 Close order will be synced by OrderSync, skipping immediate record")
 		return
 	}
@@ -1448,10 +1339,10 @@ func (s *Server) recordClosePositionOrder(traderID, exchangeID, exchangeType, sy
 		exitPrice = quantity * 100 // Rough estimate if we don't have price
 	}
 
-	// Estimate fee (0.04% for Lighter taker)
+	// Estimate fee (0.04% taker fee - standard CEX rate)
 	fee := exitPrice * quantity * 0.0004
 
-	// Create order record - DIRECTLY as FILLED (Lighter market orders fill immediately)
+	// Create order record - DIRECTLY as FILLED (market orders fill immediately)
 	orderRecord := &store.TraderOrder{
 		TraderID:        traderID,
 		ExchangeID:      exchangeID,
@@ -1517,13 +1408,7 @@ func (s *Server) pollAndUpdateOrderStatus(orderRecordID int64, traderID, exchang
 	// Wait a bit for order to be filled
 	time.Sleep(500 * time.Millisecond)
 
-	// For Lighter, use GetTrades instead of GetOrderStatus (market orders are filled immediately)
-	if exchangeType == "lighter" {
-		s.pollLighterTradeHistory(orderRecordID, traderID, exchangeID, exchangeType, orderID, symbol, orderAction, tempTrader)
-		return
-	}
-
-	// For other exchanges, poll GetOrderStatus
+	// Poll GetOrderStatus
 	for i := 0; i < 5; i++ {
 		status, err := tempTrader.GetOrderStatus(symbol, orderID)
 		if err != nil {
@@ -1593,14 +1478,6 @@ func (s *Server) pollAndUpdateOrderStatus(orderRecordID int64, traderID, exchang
 	}
 
 	logger.Infof("  ⚠️ Failed to confirm order fill after polling, order may still be pending")
-}
-
-// pollLighterTradeHistory No longer used - Lighter orders are marked as FILLED immediately
-// Keeping this function stub for compatibility with other exchanges
-func (s *Server) pollLighterTradeHistory(orderRecordID int64, traderID, exchangeID, exchangeType, orderID, symbol, orderAction string, tempTrader trader.Trader) {
-	// For Lighter, orders are now recorded as FILLED immediately in recordClosePositionOrder
-	// This function is no longer called for Lighter exchange
-	logger.Infof("  ℹ️ pollLighterTradeHistory called but not needed (order already marked FILLED)")
 }
 
 // getSideFromAction Get order side (BUY/SELL) from order action
@@ -1776,17 +1653,13 @@ func (s *Server) handleGetExchangeConfigs(c *gin.Context) {
 	safeExchanges := make([]SafeExchangeConfig, len(exchanges))
 	for i, exchange := range exchanges {
 		safeExchanges[i] = SafeExchangeConfig{
-			ID:                    exchange.ID,
-			ExchangeType:          exchange.ExchangeType,
-			AccountName:           exchange.AccountName,
-			Name:                  exchange.Name,
-			Type:                  exchange.Type,
-			Enabled:               exchange.Enabled,
-			Testnet:               exchange.Testnet,
-			HyperliquidWalletAddr: exchange.HyperliquidWalletAddr,
-			AsterUser:             exchange.AsterUser,
-			AsterSigner:           exchange.AsterSigner,
-			LighterWalletAddr:     exchange.LighterWalletAddr,
+			ID:           exchange.ID,
+			ExchangeType: exchange.ExchangeType,
+			AccountName:  exchange.AccountName,
+			Name:         exchange.Name,
+			Type:         exchange.Type,
+			Enabled:      exchange.Enabled,
+			Testnet:      exchange.Testnet,
 		}
 	}
 
@@ -1862,7 +1735,7 @@ func (s *Server) handleUpdateExchangeConfigs(c *gin.Context) {
 			tradersToReload[t.ID] = true
 		}
 
-		err := s.store.Exchange().Update(userID, exchangeID, exchangeData.Enabled, exchangeData.APIKey, exchangeData.SecretKey, exchangeData.Passphrase, exchangeData.Testnet, exchangeData.HyperliquidWalletAddr, exchangeData.AsterUser, exchangeData.AsterSigner, exchangeData.AsterPrivateKey, exchangeData.LighterWalletAddr, exchangeData.LighterPrivateKey, exchangeData.LighterAPIKeyPrivateKey, exchangeData.LighterAPIKeyIndex)
+		err := s.store.Exchange().Update(userID, exchangeID, exchangeData.Enabled, exchangeData.APIKey, exchangeData.SecretKey, exchangeData.Passphrase, exchangeData.Testnet, "", "", "", "", "", "", "", 0)
 		if err != nil {
 			SafeInternalError(c, fmt.Sprintf("Update exchange %s", exchangeID), err)
 			return
@@ -1888,21 +1761,13 @@ func (s *Server) handleUpdateExchangeConfigs(c *gin.Context) {
 
 // CreateExchangeRequest request structure for creating a new exchange account
 type CreateExchangeRequest struct {
-	ExchangeType            string `json:"exchange_type" binding:"required"` // "binance", "bybit", "okx", "hyperliquid", "aster", "lighter"
-	AccountName             string `json:"account_name"`                     // User-defined account name
-	Enabled                 bool   `json:"enabled"`
-	APIKey                  string `json:"api_key"`
-	SecretKey               string `json:"secret_key"`
-	Passphrase              string `json:"passphrase"`
-	Testnet                 bool   `json:"testnet"`
-	HyperliquidWalletAddr   string `json:"hyperliquid_wallet_addr"`
-	AsterUser               string `json:"aster_user"`
-	AsterSigner             string `json:"aster_signer"`
-	AsterPrivateKey         string `json:"aster_private_key"`
-	LighterWalletAddr       string `json:"lighter_wallet_addr"`
-	LighterPrivateKey       string `json:"lighter_private_key"`
-	LighterAPIKeyPrivateKey string `json:"lighter_api_key_private_key"`
-	LighterAPIKeyIndex      int    `json:"lighter_api_key_index"`
+	ExchangeType string `json:"exchange_type" binding:"required"` // "binance", "bybit", "okx", "bitget"
+	AccountName  string `json:"account_name"`                     // User-defined account name
+	Enabled      bool   `json:"enabled"`
+	APIKey       string `json:"api_key"`
+	SecretKey    string `json:"secret_key"`
+	Passphrase   string `json:"passphrase"`
+	Testnet      bool   `json:"testnet"`
 }
 
 // handleCreateExchange Create a new exchange account
@@ -1959,7 +1824,6 @@ func (s *Server) handleCreateExchange(c *gin.Context) {
 	// Validate exchange type
 	validTypes := map[string]bool{
 		"binance": true, "bybit": true, "okx": true, "bitget": true,
-		"hyperliquid": true, "aster": true, "lighter": true,
 	}
 	if !validTypes[req.ExchangeType] {
 		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Invalid exchange type: %s", req.ExchangeType)})
@@ -1970,8 +1834,7 @@ func (s *Server) handleCreateExchange(c *gin.Context) {
 	id, err := s.store.Exchange().Create(
 		userID, req.ExchangeType, req.AccountName, req.Enabled,
 		req.APIKey, req.SecretKey, req.Passphrase, req.Testnet,
-		req.HyperliquidWalletAddr, req.AsterUser, req.AsterSigner, req.AsterPrivateKey,
-		req.LighterWalletAddr, req.LighterPrivateKey, req.LighterAPIKeyPrivateKey, req.LighterAPIKeyIndex,
+		"", "", "", "", "", "", "", 0,
 	)
 	if err != nil {
 		logger.Infof("❌ Failed to create exchange account: %v", err)
@@ -2444,25 +2307,11 @@ func (s *Server) handleKlines(c *gin.Context) {
 
 	// Route to appropriate data source based on exchange type
 	switch exchangeLower {
-	case "alpaca":
-		// US Stocks via Alpaca
-		klines, err = s.getKlinesFromAlpaca(symbol, interval, limit)
-		if err != nil {
-			SafeInternalError(c, "Get klines from Alpaca", err)
-			return
-		}
 	case "forex", "metals":
 		// Forex and Metals via Twelve Data
 		klines, err = s.getKlinesFromTwelveData(symbol, interval, limit)
 		if err != nil {
 			SafeInternalError(c, "Get klines from TwelveData", err)
-			return
-		}
-	case "hyperliquid", "hyperliquid-xyz", "xyz":
-		// Hyperliquid native API - supports both crypto perps and stock perps (xyz dex)
-		klines, err = s.getKlinesFromHyperliquid(symbol, interval, limit)
-		if err != nil {
-			SafeInternalError(c, "Get klines from Hyperliquid", err)
 			return
 		}
 	default:
@@ -2491,11 +2340,6 @@ func (s *Server) getKlinesFromCoinank(symbol, interval, exchange string, limit i
 		coinankExchange = coinank_enum.Okex
 	case "bitget":
 		coinankExchange = coinank_enum.Bitget
-	case "aster":
-		coinankExchange = coinank_enum.Aster
-	case "lighter":
-		// Lighter doesn't have direct CoinAnk support, use Binance data as fallback
-		coinankExchange = coinank_enum.Binance
 	default:
 		// For any unknown exchange, default to Binance
 		logger.Warnf("⚠️ Unknown exchange '%s', defaulting to Binance for CoinAnk", exchange)
@@ -2598,39 +2442,6 @@ func (s *Server) getKlinesFromCoinank(symbol, interval, exchange string, limit i
 	return klines, nil
 }
 
-// getKlinesFromAlpaca fetches kline data from Alpaca API for US stocks
-func (s *Server) getKlinesFromAlpaca(symbol, interval string, limit int) ([]market.Kline, error) {
-	// Create Alpaca client
-	client := alpaca.NewClient()
-
-	// Map interval to Alpaca timeframe format
-	timeframe := alpaca.MapTimeframe(interval)
-
-	// Fetch bars from Alpaca
-	ctx := context.Background()
-	bars, err := client.GetBars(ctx, symbol, timeframe, limit)
-	if err != nil {
-		return nil, fmt.Errorf("alpaca API error: %w", err)
-	}
-
-	// Convert Alpaca bars to market.Kline format
-	klines := make([]market.Kline, len(bars))
-	for i, bar := range bars {
-		klines[i] = market.Kline{
-			OpenTime:    bar.Timestamp.UnixMilli(),
-			Open:        bar.Open,
-			High:        bar.High,
-			Low:         bar.Low,
-			Close:       bar.Close,
-			Volume:      float64(bar.Volume),             // 股数
-			QuoteVolume: float64(bar.Volume) * bar.Close, // 成交额 = 股数 * 收盘价 (USD)
-			CloseTime:   bar.Timestamp.UnixMilli(),
-		}
-	}
-
-	return klines, nil
-}
-
 // getKlinesFromTwelveData fetches kline data from Twelve Data API for forex and metals
 func (s *Server) getKlinesFromTwelveData(symbol, interval string, limit int) ([]market.Kline, error) {
 	// Create Twelve Data client
@@ -2672,109 +2483,41 @@ func (s *Server) getKlinesFromTwelveData(symbol, interval string, limit int) ([]
 	return klines, nil
 }
 
-// getKlinesFromHyperliquid fetches kline data from Hyperliquid API
-// Supports both crypto perps (default dex) and stock perps/forex/commodities (xyz dex)
-func (s *Server) getKlinesFromHyperliquid(symbol, interval string, limit int) ([]market.Kline, error) {
-	// Create Hyperliquid client
-	client := hyperliquid.NewClient()
-
-	// Map interval to Hyperliquid format
-	timeframe := hyperliquid.MapTimeframe(interval)
-
-	// Fetch candles from Hyperliquid
-	// FormatCoinForAPI will automatically add xyz: prefix for stock perps
-	ctx := context.Background()
-	candles, err := client.GetCandles(ctx, symbol, timeframe, limit)
-	if err != nil {
-		return nil, fmt.Errorf("hyperliquid API error: %w", err)
-	}
-
-	// Convert Hyperliquid candles to market.Kline format
-	klines := make([]market.Kline, len(candles))
-	for i, candle := range candles {
-		open, _ := strconv.ParseFloat(candle.Open, 64)
-		high, _ := strconv.ParseFloat(candle.High, 64)
-		low, _ := strconv.ParseFloat(candle.Low, 64)
-		close, _ := strconv.ParseFloat(candle.Close, 64)
-		volume, _ := strconv.ParseFloat(candle.Volume, 64)
-
-		klines[i] = market.Kline{
-			OpenTime:    candle.OpenTime,
-			Open:        open,
-			High:        high,
-			Low:         low,
-			Close:       close,
-			Volume:      volume,         // 合约数量
-			QuoteVolume: volume * close, // 成交额 (USD)
-			CloseTime:   candle.CloseTime,
-		}
-	}
-
-	return klines, nil
-}
 
 // handleSymbols returns available symbols for a given exchange
 func (s *Server) handleSymbols(c *gin.Context) {
-	exchange := c.DefaultQuery("exchange", "hyperliquid")
+	exchange := c.DefaultQuery("exchange", "binance")
 
 	type SymbolInfo struct {
 		Symbol      string `json:"symbol"`
 		Name        string `json:"name"`
-		Category    string `json:"category"` // crypto, stock, forex, commodity, index
+		Category    string `json:"category"` // crypto
 		MaxLeverage int    `json:"maxLeverage,omitempty"`
 	}
 
-	var symbols []SymbolInfo
-
-	switch strings.ToLower(exchange) {
-	case "hyperliquid", "hyperliquid-xyz", "xyz":
-		// Fetch symbols from Hyperliquid
-		client := hyperliquid.NewClient()
-		ctx := context.Background()
-
-		// Get crypto perps from default dex
-		if exchange == "hyperliquid" || exchange == "hyperliquid-xyz" {
-			mids, err := client.GetAllMids(ctx)
-			if err == nil {
-				for symbol := range mids {
-					// Skip spot tokens (start with @)
-					if strings.HasPrefix(symbol, "@") {
-						continue
-					}
-					symbols = append(symbols, SymbolInfo{
-						Symbol:   symbol,
-						Name:     symbol,
-						Category: "crypto",
-					})
-				}
-			}
-		}
-
-		// Get xyz dex symbols (stocks, forex, commodities)
-		xyzMids, err := client.GetAllMidsXYZ(ctx)
-		if err == nil {
-			for symbol := range xyzMids {
-				// Remove xyz: prefix for display
-				displaySymbol := strings.TrimPrefix(symbol, "xyz:")
-				category := "stock"
-				if displaySymbol == "GOLD" || displaySymbol == "SILVER" {
-					category = "commodity"
-				} else if displaySymbol == "EUR" || displaySymbol == "JPY" {
-					category = "forex"
-				} else if displaySymbol == "XYZ100" {
-					category = "index"
-				}
-				symbols = append(symbols, SymbolInfo{
-					Symbol:   displaySymbol,
-					Name:     displaySymbol,
-					Category: category,
-				})
-			}
-		}
-
-	default:
+	// Only CEX exchanges supported
+	validExchanges := map[string]bool{
+		"binance": true, "bybit": true, "okx": true, "bitget": true,
+	}
+	if !validExchanges[strings.ToLower(exchange)] {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Unsupported exchange for symbol listing"})
 		return
+	}
+
+	// Return common crypto perpetual symbols
+	commonSymbols := []string{
+		"BTCUSDT", "ETHUSDT", "BNBUSDT", "XRPUSDT", "ADAUSDT",
+		"DOGEUSDT", "SOLUSDT", "DOTUSDT", "MATICUSDT", "LTCUSDT",
+		"AVAXUSDT", "LINKUSDT", "ATOMUSDT", "UNIUSDT", "XLMUSDT",
+	}
+
+	symbols := make([]SymbolInfo, len(commonSymbols))
+	for i, sym := range commonSymbols {
+		symbols[i] = SymbolInfo{
+			Symbol:   sym,
+			Name:     sym,
+			Category: "crypto",
+		}
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -3340,12 +3083,7 @@ func (s *Server) handleGetSupportedExchanges(c *gin.Context) {
 		{ExchangeType: "binance", Name: "Binance Futures", Type: "cex"},
 		{ExchangeType: "bybit", Name: "Bybit Futures", Type: "cex"},
 		{ExchangeType: "okx", Name: "OKX Futures", Type: "cex"},
-		{ExchangeType: "hyperliquid", Name: "Hyperliquid", Type: "dex"},
-		{ExchangeType: "aster", Name: "Aster DEX", Type: "dex"},
-		{ExchangeType: "lighter", Name: "LIGHTER DEX", Type: "dex"},
-		{ExchangeType: "alpaca", Name: "Alpaca (US Stocks)", Type: "stock"},
-		{ExchangeType: "forex", Name: "Forex (TwelveData)", Type: "forex"},
-		{ExchangeType: "metals", Name: "Metals (TwelveData)", Type: "metals"},
+		{ExchangeType: "bitget", Name: "Bitget Futures", Type: "cex"},
 	}
 
 	c.JSON(http.StatusOK, supportedExchanges)

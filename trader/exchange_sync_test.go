@@ -2,6 +2,7 @@ package trader
 
 import (
 	"nofx/store"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,6 +35,22 @@ type ExpectedPosition struct {
 	Side     string
 	Quantity float64
 	Status   string // OPEN or CLOSED
+}
+
+func openTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		if strings.Contains(err.Error(), "requires cgo") {
+			t.Skip("sqlite driver requires cgo; enable CGO or use a pure Go driver")
+		}
+		t.Fatalf("Failed to create test database: %v", err)
+	}
+
+	return db
 }
 
 // Standard test scenarios that all exchanges should pass
@@ -117,12 +134,7 @@ func runStandardTests(t *testing.T, exchangeName string) {
 	for _, scenario := range scenarios {
 		t.Run(scenario.Name, func(t *testing.T) {
 			// Setup database
-			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
-				Logger: logger.Default.LogMode(logger.Silent),
-			})
-			if err != nil {
-				t.Fatalf("Failed to create test database: %v", err)
-			}
+			db := openTestDB(t)
 
 			positionStore := store.NewPositionStore(db)
 			if err := positionStore.InitTables(); err != nil {
@@ -201,12 +213,7 @@ func TestAllExchangesStandardScenarios(t *testing.T) {
 
 // TestPositionAccumulationBug tests that positions don't accumulate incorrectly
 func TestPositionAccumulationBug(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		t.Fatalf("Failed to create test database: %v", err)
-	}
+	db := openTestDB(t)
 
 	positionStore := store.NewPositionStore(db)
 	if err := positionStore.InitTables(); err != nil {
@@ -223,26 +230,24 @@ func TestPositionAccumulationBug(t *testing.T) {
 	// This tests that we don't accumulate positions incorrectly
 	for i := 0; i < 10; i++ {
 		// Open Long
-		err := posBuilder.ProcessTrade(
+		if err := posBuilder.ProcessTrade(
 			traderID, exchangeID, exchangeType,
 			"ETHUSDT", "LONG", "open_long",
 			0.1, 3500+float64(i*10), 0.5, 0,
 			time.Now().Add(time.Duration(i*2)*time.Second).UnixMilli(),
 			"",
-		)
-		if err != nil {
+		); err != nil {
 			t.Fatalf("Failed to open long %d: %v", i, err)
 		}
 
 		// Close Long
-		err = posBuilder.ProcessTrade(
+		if err := posBuilder.ProcessTrade(
 			traderID, exchangeID, exchangeType,
 			"ETHUSDT", "LONG", "close_long",
 			0.1, 3600+float64(i*10), 0.5, 10,
 			time.Now().Add(time.Duration(i*2+1)*time.Second).UnixMilli(),
 			"",
-		)
-		if err != nil {
+		); err != nil {
 			t.Fatalf("Failed to close long %d: %v", i, err)
 		}
 	}
@@ -286,12 +291,7 @@ func TestPositionAccumulationBug(t *testing.T) {
 
 // TestQuantityPrecision tests handling of quantity precision issues
 func TestQuantityPrecision(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		t.Fatalf("Failed to create test database: %v", err)
-	}
+	db := openTestDB(t)
 
 	positionStore := store.NewPositionStore(db)
 	if err := positionStore.InitTables(); err != nil {
@@ -305,27 +305,25 @@ func TestQuantityPrecision(t *testing.T) {
 	exchangeType := "test"
 
 	// Open position
-	err = posBuilder.ProcessTrade(
+	if err := posBuilder.ProcessTrade(
 		traderID, exchangeID, exchangeType,
 		"BTCUSDT", "LONG", "open_long",
 		0.01, 50000, 1.0, 0,
 		time.Now().UnixMilli(),
 		"",
-	)
-	if err != nil {
+	); err != nil {
 		t.Fatalf("Failed to open: %v", err)
 	}
 
 	// Close with slightly different quantity due to precision (0.00999999 vs 0.01)
 	// Should still close fully within tolerance
-	err = posBuilder.ProcessTrade(
+	if err := posBuilder.ProcessTrade(
 		traderID, exchangeID, exchangeType,
 		"BTCUSDT", "LONG", "close_long",
 		0.00999999, 51000, 1.0, 10,
 		time.Now().Add(time.Second).UnixMilli(),
 		"",
-	)
-	if err != nil {
+	); err != nil {
 		t.Fatalf("Failed to close: %v", err)
 	}
 

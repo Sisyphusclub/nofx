@@ -167,12 +167,6 @@ func getExchangeNameAndType(exchangeType string) (name string, typ string) {
 		return "OKX Futures", "cex"
 	case "bitget":
 		return "Bitget Futures", "cex"
-	case "hyperliquid":
-		return "Hyperliquid", "dex"
-	case "aster":
-		return "Aster DEX", "dex"
-	case "lighter":
-		return "LIGHTER DEX", "dex"
 	default:
 		return exchangeType + " Exchange", "cex"
 	}
